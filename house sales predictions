@@ -1,0 +1,148 @@
+library(readr)
+library(dplyr)
+library(tidyr)
+
+# Load the data
+house_sales <- read.csv("house_sales.csv")
+
+#unique city
+unique_city <- unique(house_sales$city)
+unique_city
+
+#missing city
+missing_city <- sum(is.na(house_sales$city) | house_sales$city == "--")
+missing_city
+
+# Create cleaned dataset
+clean_data <- house_sales %>%
+  
+  # Replace missing city values ("--") with "Unknown"
+  mutate(city = if_else(city == "--", "Unknown", city)) %>%
+  
+  # Remove rows with missing sale_price
+  filter(!is.na(sale_price)) %>%
+  
+  # Replace missing sale_date
+  mutate(
+    sale_date = ymd(replace_na(sale_date, "2023-01-01"))
+  ) %>%
+  
+  # Replace missing months_listed with mean rounded to 1 decimal place
+  mutate(
+    months_listed = replace_na(
+      months_listed,
+      round(mean(months_listed, na.rm = TRUE), 1)
+    )
+  ) %>%
+  
+  # Replace missing bedrooms with mean rounded to nearest integer
+  mutate(
+    bedrooms = replace_na(
+      bedrooms,
+      round(mean(bedrooms, na.rm = TRUE))
+    )
+  ) %>%
+
+ # Standardize house_type values
+  mutate(
+    house_type = recode(
+      house_type,
+      "Det." = "Detached",
+      "Semi" = "Semi-detached",
+      "Terr." = "Terraced"
+    )
+  ) %>%
+
+  # Replace missing house_type with most common value
+  mutate(
+    house_type = replace_na(
+      house_type,
+      names(sort(table(house_type), decreasing = TRUE))[1]
+    )
+  ) %>%
+ # Standardize area and replace missing with mean rounded to 1 decimal place
+mutate(
+  area = area %>%
+    na_if("") %>%
+    str_remove(" sq\\.m\\.") %>%
+    as.numeric(),
+    
+  area = replace_na(
+    area,
+    round(mean(area, na.rm = TRUE), 1)
+  )
+)
+#check
+str(clean_data) 
+
+clean_data %>%
+  summarise(across(everything(), ~sum(is.na(.))))
+#mean and var price by rooms
+price_by_rooms <- clean_data %>%
+  group_by(bedrooms) %>%
+  summarise(
+    avg_price = round(mean(sale_price), 1),
+    var_price = round(var(sale_price), 1)
+  ) %>%
+  arrange(bedrooms)
+train_data <- read.csv("train.csv")
+validation_data <- read.csv("validation.csv")
+
+
+#linear model
+base_model <- lm(
+  sale_price ~ city + months_listed + bedrooms + house_type + area,
+  data = train_data
+)
+
+#predictions
+predictions <- predict(
+  base_model,
+  newdata = validation_data
+)
+
+#result
+base_result <- validation_data %>%
+  select(house_id) %>%
+  mutate(
+    price = predictions
+  )
+head(base_result)
+
+
+summary(base_model)
+#predictions for train data
+train_data$pred <- predict(
+  base_model,
+  train_data
+)
+residuals <- train_data$pred - train_data$sale_price
+(rmse <- sqrt(mean(residuals^2)))
+# classification model
+tree_model <- rpart(
+  sale_price ~ city +
+    months_listed +
+    bedrooms +
+    house_type +
+    area,
+  data = train_data,
+  method = "anova"
+)
+#prediction result
+compare_result <- validation_data %>%
+  transmute(
+    house_id,
+    price = predict(tree_model, newdata = validation_data)
+  )
+
+names(compare_result)
+
+sum(is.na(compare_result$price))
+
+#predictions for train data
+train_data$pred <- predict(
+  tree_model,
+  train_data
+)
+residuals <- train_data$pred - train_data$sale_price
+(rmse <- sqrt(mean(residuals^2)))
